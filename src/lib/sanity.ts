@@ -9,6 +9,7 @@ import {
   audioCollectionQuery,
   audioCollectionsQuery,
   audioListQuery,
+  audioCategoriesQuery,
   categoriesQuery,
   legacyBioQuery,
   photographyCollectionQuery,
@@ -48,6 +49,27 @@ export const client = createClient({
 });
 
 const fetchOptions = { next: { tags: ['sanity'] } };
+
+function asDocumentArray<T>(value: unknown, context: string): T[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) {
+    throw new Error(`Unexpected Sanity response for ${context}`);
+  }
+  return value as T[];
+}
+
+async function sanityFetch<T>(
+  query: string,
+  params: Record<string, unknown> = {},
+  label: string,
+): Promise<T> {
+  try {
+    return await client.fetch<T>(query, params, fetchOptions);
+  } catch (error) {
+    console.error(`[sanity] ${label}`, error);
+    throw error;
+  }
+}
 
 // Helper function to build image URLs with the Sanity Image URL builder
 const builder = createImageUrlBuilder(client);
@@ -100,17 +122,21 @@ function resolveSiteSettings(raw: RawSiteSettings | null): SiteSettings {
 }
 
 export async function getSiteSettings(): Promise<SiteSettings> {
-  const settings = await client.fetch(
+  const settings = await sanityFetch<RawSiteSettings | null>(
     siteSettingsQuery,
     {},
-    fetchOptions,
+    'site settings',
   );
 
   if (settings?.bioContentPlain?.trim() || settings?.bioContent) {
     return resolveSiteSettings(settings);
   }
 
-  const legacyBio = await client.fetch(legacyBioQuery, {}, fetchOptions);
+  const legacyBio = await sanityFetch<{ title?: string; content?: unknown; images?: unknown; contentPlain?: string } | null>(
+    legacyBioQuery,
+    {},
+    'legacy bio',
+  );
 
   if (legacyBio) {
     return resolveSiteSettings({
@@ -140,17 +166,23 @@ export async function getBio() {
 /** All images from photography, artwork (visual), and audio track covers — shuffled once. */
 export async function getAllGalleryImages(): Promise<SanityImageSource[]> {
   const [photoVisual, audioCovers] = await Promise.all([
-    client.fetch(allGalleryPhotoVisualQuery, {}, fetchOptions),
-    client.fetch(allGalleryAudioCoversQuery, {}, fetchOptions),
+    sanityFetch<unknown[]>(allGalleryPhotoVisualQuery, {}, 'gallery photography/visual'),
+    sanityFetch<unknown[]>(allGalleryAudioCoversQuery, {}, 'gallery audio covers'),
   ]);
 
+  const photoRows = asDocumentArray<{ images?: unknown[] }>(photoVisual, 'gallery photography/visual');
+  const audioRows = asDocumentArray<{ tracks?: { coverImage?: unknown }[] }>(
+    audioCovers,
+    'gallery audio covers',
+  );
+
   const flat: SanityImageSource[] = [];
-  for (const row of photoVisual) {
+  for (const row of photoRows) {
     for (const image of row.images ?? []) {
       if (isSanityImageSource(image)) flat.push(image);
     }
   }
-  for (const doc of audioCovers) {
+  for (const doc of audioRows) {
     for (const t of doc.tracks ?? []) {
       if (t.coverImage && isSanityImageSource(t.coverImage)) {
         flat.push(t.coverImage);
@@ -171,58 +203,62 @@ export const getFilmstripImages = getAllGalleryImages;
 
 // Fetch all Photography collections
 export async function getPhotographyCollections() {
-  return client.fetch(photographyCollectionsQuery, {}, fetchOptions);
+  return sanityFetch(photographyCollectionsQuery, {}, 'photography collections');
 }
 
 // Fetch a specific Photography collection with its images
 export async function getPhotographyCollection(collectionId: string) {
-  return client.fetch(
+  return sanityFetch(
     photographyCollectionQuery,
     { id: collectionId },
-    fetchOptions,
+    'photography collection',
   );
 }
 
 // Fetch all Visual Art collections
 export async function getVisualCollections() {
-  return client.fetch(visualCollectionsQuery, {}, fetchOptions);
+  return sanityFetch(visualCollectionsQuery, {}, 'visual collections');
 }
 
 // Fetch a specific Visual Art collection with its images
 export async function getVisualCollection(collectionId: string) {
-  return client.fetch(
+  return sanityFetch(
     visualCollectionQuery,
     { id: collectionId },
-    fetchOptions,
+    'visual collection',
   );
 }
 
 // Fetch Audio
 export async function getAudio({ limit = 10, skip = 0 } = {}) {
-  return client.fetch(
+  return sanityFetch(
     audioListQuery,
     { skip, end: skip + limit },
-    fetchOptions,
+    'audio list',
   );
 }
 
 // Fetch Audio Collections
 export async function getAudioCollections() {
-  return client.fetch(audioCollectionsQuery, {}, fetchOptions);
+  return sanityFetch(audioCollectionsQuery, {}, 'audio collections');
 }
 
 /** Number of audio collections that have at least one track. Used to hide Audio when empty. */
 export async function getAudioCollectionCount(): Promise<number> {
-  const n = await client.fetch(audioCollectionCountQuery, {}, fetchOptions);
-  return typeof n === 'number' ? n : 0;
+  const n = await sanityFetch<number | null>(audioCollectionCountQuery, {}, 'audio collection count');
+  if (n == null) return 0;
+  if (typeof n !== 'number' || Number.isNaN(n)) {
+    throw new Error('Unexpected Sanity response for audio collection count');
+  }
+  return n;
 }
 
 // Fetch a specific Audio Collection with its tracks
 export async function getAudioCollection(collectionId: string) {
-  return client.fetch(
+  return sanityFetch(
     audioCollectionQuery,
     { id: collectionId },
-    fetchOptions,
+    'audio collection',
   );
 }
 
@@ -245,19 +281,27 @@ export async function getVisualItems({
         ? ['photography']
         : ['visual', 'photography'];
 
-  return client.fetch(
+  return sanityFetch(
     visualItemsQuery,
-  {
+    {
       types,
       category: category ?? null,
       skip,
       end: skip + limit,
     },
-    fetchOptions,
+    'visual items',
   );
 }
 
 // Fetch categories
 export async function getCategories() {
-  return client.fetch(categoriesQuery, {}, fetchOptions);
+  return sanityFetch(categoriesQuery, {}, 'categories');
+}
+
+/** Distinct category strings used on audio documents. */
+export async function getAudioCategoryNames() {
+  return asDocumentArray<string>(
+    await sanityFetch<unknown>(audioCategoriesQuery, {}, 'audio category names'),
+    'audio category names',
+  );
 }

@@ -6,6 +6,7 @@ import Reveal from '@/components/Reveal';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { fetchApiJson } from '@/lib/fetch-api-json';
 import { urlForImage } from '@/lib/sanity';
 
 type Kind = 'photography' | 'visual';
@@ -49,6 +50,7 @@ function VisualPortfolioInner() {
   const [loadingCollections, setLoadingCollections] = useState(true);
   const [loadingImages, setLoadingImages] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [loadError, setLoadError] = useState<Error | null>(null);
   const closeLightbox = useCallback(() => setLightboxIndex(null), []);
 
   useEffect(() => {
@@ -56,18 +58,20 @@ function VisualPortfolioInner() {
     (async () => {
       setLoadingCollections(true);
       try {
-        const res = await fetch('/api/visual');
-        const data = await res.json();
+        const data = await fetchApiJson<{
+          photography?: Collection[];
+          visual?: Collection[];
+        }>('/api/visual');
         if (cancelled) return;
-        if (data?.photography || data?.visual) {
-          setMerged(
-            mergeCollections(
-              Array.isArray(data.photography) ? data.photography : [],
-              Array.isArray(data.visual) ? data.visual : [],
-            ),
-          );
-        } else {
-          setMerged([]);
+        setMerged(
+          mergeCollections(
+            Array.isArray(data.photography) ? data.photography : [],
+            Array.isArray(data.visual) ? data.visual : [],
+          ),
+        );
+      } catch (error) {
+        if (!cancelled) {
+          setLoadError(error instanceof Error ? error : new Error('Failed to load collections'));
         }
       } finally {
         if (!cancelled) setLoadingCollections(false);
@@ -117,12 +121,15 @@ function VisualPortfolioInner() {
     (async () => {
       setLoadingImages(true);
       try {
-        const res = await fetch(
+        const data = await fetchApiJson<{ images?: CollectionImage[] }>(
           `/api/visual?type=${activeKind}&collectionId=${activeCollection}`,
         );
-        const data = await res.json();
         if (cancelled) return;
-        setCollectionImages(Array.isArray(data?.images) ? data.images : []);
+        setCollectionImages(Array.isArray(data.images) ? data.images : []);
+      } catch (error) {
+        if (!cancelled) {
+          setLoadError(error instanceof Error ? error : new Error('Failed to load images'));
+        }
       } finally {
         if (!cancelled) setLoadingImages(false);
       }
@@ -152,6 +159,8 @@ function VisualPortfolioInner() {
       })),
     [collectionImages, activeTitle],
   );
+
+  if (loadError) throw loadError;
 
   return (
     <div className="pb-12">
