@@ -3,6 +3,7 @@
 import SanityImage from '@/components/SanityImage';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
+import { fetchApiJson } from '@/lib/fetch-api-json';
 import { urlForImage } from '@/lib/sanity';
 
 interface AudioCollection {
@@ -33,17 +34,21 @@ function AudioLibraryInner() {
   const [loadingList, setLoadingList] = useState(true);
   const [loadingTracks, setLoadingTracks] = useState(false);
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
+  const [loadError, setLoadError] = useState<Error | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setLoadingList(true);
       try {
-        const res = await fetch('/api/audio');
-        const data = await res.json();
-        if (cancelled || !Array.isArray(data)) return;
+        const data = await fetchApiJson<AudioCollection[]>('/api/audio');
+        if (cancelled) return;
         const sorted = [...data].sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
         setCollections(sorted);
+      } catch (error) {
+        if (!cancelled) {
+          setLoadError(error instanceof Error ? error : new Error('Failed to load audio'));
+        }
       } finally {
         if (!cancelled) setLoadingList(false);
       }
@@ -69,11 +74,16 @@ function AudioLibraryInner() {
     (async () => {
       setLoadingTracks(true);
       try {
-        const res = await fetch(`/api/audio?collectionId=${activeCollection}`);
-        const data = await res.json();
+        const data = await fetchApiJson<{ tracks?: Track[] }>(
+          `/api/audio?collectionId=${activeCollection}`,
+        );
         if (cancelled) return;
-        setTracks(Array.isArray(data?.tracks) ? data.tracks : []);
+        setTracks(Array.isArray(data.tracks) ? data.tracks : []);
         setCurrentTrack(null);
+      } catch (error) {
+        if (!cancelled) {
+          setLoadError(error instanceof Error ? error : new Error('Failed to load tracks'));
+        }
       } finally {
         if (!cancelled) setLoadingTracks(false);
       }
@@ -85,6 +95,8 @@ function AudioLibraryInner() {
 
   const activeMeta = collections.find((c) => c._id === activeCollection);
   const currentUrl = currentTrack ? mediaUrl(currentTrack) : undefined;
+
+  if (loadError) throw loadError;
 
   if (!loadingList && collections.length === 0) {
     return (
